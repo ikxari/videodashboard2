@@ -418,10 +418,10 @@ h2.pt{font-size:26px;font-weight:700;margin-bottom:6px;letter-spacing:.3px}
 
 <script>
 /* ============ CONFIG ============ */
-const API_DEFAULT = 'https://script.google.com/macros/s/AKfycbwGx1uHJoOAsA6I6_ZfmVbkncLAkQIX3bFgkh0ttRLFaDEYzwFa6rIqL9plwSFnkYu83A/exec';
+const API_DEFAULT = 'https://script.google.com/macros/s/AKfycbwKfcds9IvU8W30fNGnEutsydxrbGfTf16OGExGFbYnylJ9jU0xYQe6dbPnney-wzp4Jg/exec';
 let API = localStorage.getItem('aur_api') || API_DEFAULT;
 const BRAND = 'Aurevia';
-const APP_VERSION = '3.2.0';
+const APP_VERSION = '3.3.0';
 function apiOk(u){ return /\/macros\/(s|.*\/s)\/[^/]+\/exec$/.test(String(u||'')); }
 
 /* ============ STATE ============ */
@@ -559,6 +559,7 @@ async function doSignup(){
   if(pass!==pass2){ toast('Passwords do not match','err'); return; }
   const r=await api({action:'signup', name, email, mobile, password:pass});
   if(r.ok){ authEmail=email; authMode='signup'; authStep='otp'; renderAuth(); toast(r.msg||'Code sent','ok'); }
+  else if(r.code==='MAILFAIL'){ openModal('<div class="mhead"><b>⚠ Could not send code</b><button class="x" onclick="closeModal()">×</button></div><div class="mbody"><p style="line-height:1.6">'+esc(r.msg||'Email could not be sent.')+'</p><p style="font-size:12px;color:var(--muted);margin-top:10px">Your details are saved. An admin can approve you directly without the email.</p><button class="btn" style="margin-top:14px;width:100%" onclick="closeModal()">OK</button></div>'); }
   else toast(r.msg||'Failed','err');
 }
 async function doVerify(){
@@ -573,6 +574,7 @@ async function doForgot(){
   const email=($('fEmailI').value||'').trim().toLowerCase();
   if(!email){ toast('Enter your email','err'); return; }
   const r=await api({action:'forgotPassword', email});
+  if(!r.ok){ toast(r.msg||'Could not send code','err'); return; }
   authEmail=email; authStep='reset'; renderAuth(); toast(r.msg||'Code sent','ok');
 }
 async function doReset(){
@@ -1114,10 +1116,11 @@ async function loadUsers(){
   const r=await api({action:'listUsers'}, true);
   if(!r.ok){ $('pg-users').innerHTML='<h2 class="pt">Users</h2><p class="psub" style="color:var(--err)">'+esc(r.msg||'Failed')+'</p>'; return; }
   const us=r.users||[];
-  const pend=us.filter(u=>u.status==='Pending');
-  const others=us.filter(u=>u.status!=='Pending');
-  let pendHtml = pend.length ? '<div class="card" style="padding:18px;margin-bottom:18px"><b>⏳ Pending approval ('+pend.length+')</b>'+
-    pend.map(u=>'<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:12px 0;border-bottom:1px solid var(--line)"><div style="flex:1;min-width:160px"><b>'+esc(u.name)+'</b><div style="font-size:12px;color:var(--muted)">'+esc(u.email)+(u.mobile?' · 📱'+esc(u.mobile):'')+'</div></div>'+
+  const pend=us.filter(u=>u.status==='Pending'||u.status==='PendingVerify');
+  const others=us.filter(u=>u.status!=='Pending'&&u.status!=='PendingVerify');
+  const mailBtn='<div style="margin-bottom:16px"><button class="btn ghost sm" onclick="mailTest()">✉ Test email delivery</button> <span style="font-size:12px;color:var(--muted)">Check if OTP/approval emails can send right now.</span></div>';
+  let pendHtml = pend.length ? '<div class="card" style="padding:18px;margin-bottom:18px"><b>⏳ Pending approval ('+pend.length+')</b><div style="font-size:12px;color:var(--muted);margin:4px 0 6px">You can approve directly here — no email needed. Use this if a user did not get their verification code.</div>'+
+    pend.map(u=>'<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:12px 0;border-bottom:1px solid var(--line)"><div style="flex:1;min-width:160px"><b>'+esc(u.name)+'</b>'+(u.status==='PendingVerify'?' <span class="badge b-warn" style="font-size:10px">email not verified</span>':'')+'<div style="font-size:12px;color:var(--muted)">'+esc(u.email)+(u.mobile?' · 📱'+esc(u.mobile):'')+'</div></div>'+
       '<select id="role_'+esc(u.email)+'" class="inp" style="width:auto;min-width:130px"><option>Member</option><option>Admin</option>'+(SESSION.role==='Super Admin'?'<option>Super Admin</option>':'')+'</select>'+
       '<button class="btn sm" title="Approve" onclick="approveUser(\''+esc(u.email)+'\')">✅<span class="blab"> Approve</span></button>'+
       '<button class="btn err ghost sm" title="Reject" onclick="rejectUser(\''+esc(u.email)+'\')">✖<span class="blab"> Reject</span></button></div>').join('')+'</div>' : '';
@@ -1132,10 +1135,11 @@ async function loadUsers(){
         '<button class="btn ghost sm" title="Change role" onclick="changeRole(\''+esc(u.email)+'\',\''+esc(u.role)+'\')">⚙<span class="blab"> Role</span></button> <button class="btn err ghost sm" title="Suspend" onclick="suspendUser(\''+esc(u.email)+'\',true)">⛔<span class="blab"> Suspend</span></button>'
         :(u.status==='Suspended'?'<button class="btn sm" title="Reactivate" onclick="suspendUser(\''+esc(u.email)+'\',false)">↩<span class="blab"> Reactivate</span></button>':'—'))+'</td></tr>';
   }).join('');
-  $('pg-users').innerHTML='<h2 class="pt">Users</h2><p class="psub">Approve, assign roles — the approver is shown for everyone.</p>'+pendHtml+
+  $('pg-users').innerHTML='<h2 class="pt">Users</h2><p class="psub">Approve, assign roles — the approver is shown for everyone.</p>'+mailBtn+pendHtml+
     '<div class="card scrollx" style="padding:8px 14px"><table class="tbl"><thead><tr><th>User</th><th>Role</th><th>Status</th><th>Approved by</th><th></th></tr></thead><tbody>'+(rows||'<tr><td colspan="5" style="text-align:center;color:var(--muted);padding:20px">—</td></tr>')+'</tbody></table></div>';
 }
 async function approveUser(email){ const role=$('role_'+email).value; const r=await api({action:'approveUser', email, role}); if(r.ok){ toast(r.msg||'Approved','ok'); loadUsers(); } else toast(r.msg||'Failed','err'); }
+async function mailTest(){ toast('Sending test…','ok'); const r=await api({action:'mailtest'}); openModal('<div class="mhead"><b>'+(r.ok?'✅ Mail working':'⚠ Mail problem')+'</b><button class="x" onclick="closeModal()">×</button></div><div class="mbody"><p style="line-height:1.6">'+esc(r.msg||'No response')+'</p><p style="font-size:12px;color:var(--muted);margin-top:10px">Google free accounts send ~100 emails/day. If the limit is hit, approve users directly from the Pending list above until it resets.</p></div>'); }
 function rejectUser(email){ confirmModal('Reject user?','Their access will be blocked.', async()=>{ const r=await api({action:'rejectUser', email}); if(r.ok){ toast('Rejected','ok'); loadUsers(); } else toast(r.msg||'Failed','err'); }, true); }
 function suspendUser(email, on){ confirmModal((on?'Suspend':'Reactivate')+' user?', email, async()=>{ const r=await api({action:'suspendUser', email, suspend:on}); if(r.ok){ toast(r.msg||'Done','ok'); loadUsers(); } else toast(r.msg||'Failed','err'); }, on); }
 function changeRole(email, cur){
